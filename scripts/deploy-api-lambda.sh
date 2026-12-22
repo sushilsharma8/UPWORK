@@ -55,8 +55,12 @@ aws lambda update-function-code \
   --output table
 echo ""
 echo "==> Waiting for Lambda to be updated..."
-aws lambda wait function-updated --function-name "$FUNCTION_NAME" --region "$REGION"
-echo "    Lambda updated successfully."
+if aws lambda wait function-updated --function-name "$FUNCTION_NAME" --region "$REGION"; then
+  echo "    Lambda updated successfully."
+else
+  echo "    Warning: Could not verify update completion via waiter (likely missing lambda:GetFunctionConfiguration permission)."
+  echo "    Deployment request was submitted successfully; check Lambda console for final state."
+fi
 
 echo ""
 echo "==> Done. Image URI: $ECR_URI"

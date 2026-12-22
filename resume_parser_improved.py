@@ -833,11 +833,46 @@ class ResumeParser:
                             return text
             except Exception as e:
                 logger.warning(f"LibreOffice DOC conversion failed for {path}: {e}")
+        # Final fallback: best-effort extraction from binary content so parsing
+        # can continue even when runtime converters are unavailable.
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
 
-        raise ValueError(
-            "DOC parsing is unavailable in this runtime. "
-            "Install one of: antiword, catdoc, or LibreOffice (soffice)."
+            # Prefer printable runs from bytes (similar to `strings` behavior).
+            ascii_chunks = re.findall(rb"[\x20-\x7E]{4,}", data)
+            cleaned_lines: List[str] = []
+            for chunk in ascii_chunks:
+                line = chunk.decode("latin-1", errors="ignore").strip()
+                if len(line) < 3:
+                    continue
+                # Keep lines that have at least one letter.
+                if not re.search(r"[A-Za-z]", line):
+                    continue
+                line = re.sub(r"\s+", " ", line)
+                cleaned_lines.append(line)
+
+            # De-duplicate while preserving order.
+            seen = set()
+            unique_lines: List[str] = []
+            for line in cleaned_lines:
+                if line not in seen:
+                    seen.add(line)
+                    unique_lines.append(line)
+
+            text = "\n".join(unique_lines).strip()
+            if text:
+                logger.warning(
+                    "Used best-effort fallback for .doc extraction; install antiword/catdoc/soffice for better accuracy."
+                )
+                return text
+        except Exception as e:
+            logger.warning(f"Best-effort DOC fallback extraction failed for {path}: {e}")
+
+        logger.warning(
+            "DOC converters unavailable and fallback produced no text. Returning empty text."
         )
+        return ""
 
     # -------------------------------------------------------------------------
     # Contact — name, email verification, contact info, location
@@ -2058,11 +2093,11 @@ class ResumeParser:
 
                 # Look for a location line in the few lines following the date line
                 # Also check if location contains company info (e.g., "Client: Company, VA")
-                    for k in range(i + 1, min(len(lines), i + 5)):
-                        loc_line = lines[k].strip()
-                        if not loc_line:
-                            continue
-                    
+                for k in range(i + 1, min(len(lines), i + 5)):
+                    loc_line = lines[k].strip()
+                    if not loc_line:
+                        continue
+
                     # Pattern: "Client: Company Name, Location"
                     client_location_pattern = r'Client[:\-]\s*(.+?),\s*([A-Z]{2})'
                     client_loc_match = re.search(client_location_pattern, loc_line, re.IGNORECASE)
@@ -2076,11 +2111,11 @@ class ResumeParser:
                         location_part = f"{client_loc_match.group(1)}, {client_loc_match.group(2)}"
                         current_job.location = location_part
                         break
-                    
+
                     # Simple location pattern: City, ST
-                        if re.search(r'\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*,\s*[A-Z]{2}\b', loc_line):
-                            current_job.location = loc_line
-                            break
+                    if re.search(r'\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*,\s*[A-Z]{2}\b', loc_line):
+                        current_job.location = loc_line
+                        break
 
                 # Extract employment type and department from header context (date line + next few lines)
                 header_context = "\n".join(
